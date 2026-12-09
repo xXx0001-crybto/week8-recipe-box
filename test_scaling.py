@@ -27,7 +27,7 @@ def test_scaling_basic_double():
 
 def test_scaling_halve_and_decimals():
     data = _scaled(["1 egg", "1.5 cups milk", "3 tbsp oil"], 0.5)
-    assert data["ingredients"] == ["0.5 egg", "0.75 cups milk", "1.5 tbsp oil"]
+    assert data["ingredients"] == ["1/2 egg", "3/4 cups milk", "1 1/2 tbsp oil"]
 
 
 def test_scaling_fractions_and_mixed():
@@ -45,16 +45,23 @@ def test_scaling_range():
 
 def test_scaling_unparseable_unchanged():
     items = ["salt to taste", "a pinch of pepper", "", "Juice of 2 lemons"]
-    assert _scaled(items, 4)["ingredients"] == items
+    data = _scaled(items, 4)
+    assert data["ingredients"] == items
+    assert data["unscaled"] == items
 
 
 def test_scaling_factor_one_identity():
-    items = ["200 g flour", "salt"]
-    assert _scaled(items, 1)["ingredients"] == items
+    items = ["200 g flour", "salt", "1/3 cup sugar", "1/4 tsp salt", "1.5 cups milk",
+             "\u00bd cup oil", "1\u00bd cups x", "2 - 3 eggs", "1,5 kg", "0.333 g"]
+    data = _scaled(items, 1)
+    assert data["ingredients"] == items
+    assert data["unscaled"] == ["salt", "1,5 kg"]
 
 
 def test_scaling_rounding():
-    assert _scaled(["1 cup rice"], 0.333)["ingredients"] == ["0.33 cup rice"]
+    assert _scaled(["1 cup rice"], 0.333)["ingredients"] == ["1/3 cup rice"]
+    assert _scaled(["1 cup rice"], 0.55)["ingredients"] == ["0.55 cup rice"]
+    assert _scaled(["100 g rice"], 1.234)["ingredients"] == ["123.4 g rice"]
 
 
 def test_scaling_does_not_modify_stored_recipe():
@@ -80,3 +87,55 @@ def test_scaling_missing_factor_422():
 
 def test_scaling_zero_denominator_unchanged():
     assert _scaled(["1/0 cup mystery"], 2)["ingredients"] == ["1/0 cup mystery"]
+
+
+def test_scaling_fraction_output():
+    data = _scaled(["1/3 cup sugar", "1/4 tsp salt", "1/3 cup oil", "1 cup flour"], 2)
+    assert data["ingredients"] == ["2/3 cup sugar", "1/2 tsp salt", "2/3 cup oil", "2 cup flour"]
+    assert _scaled(["1/3 cup sugar"], 1.5)["ingredients"] == ["1/2 cup sugar"]
+    assert _scaled(["1 cup flour"], 2.5)["ingredients"] == ["2 1/2 cup flour"]
+    assert _scaled(["3 eggs"], 1 / 3)["ingredients"] == ["1 eggs"]  # no pluralisation
+
+
+def test_scaling_unicode_fractions():
+    data = _scaled(["\u00bd cup milk", "1\u00bd cups flour", "1 \u00be tsp salt", "\u2153 cup"], 2)
+    assert data["ingredients"] == ["1 cup milk", "3 cups flour", "3 1/2 tsp salt", "2/3 cup"]
+    assert data["unscaled"] == []
+
+
+def test_scaling_scientific_and_decimal_comma_unscaled():
+    items = ["1e3 g salt", "1E-3 g salt", "1,5 kg potatoes"]
+    data = _scaled(items, 2)
+    assert data["ingredients"] == items
+    assert data["unscaled"] == items
+
+
+def test_scaling_unit_attached():
+    assert _scaled(["2tbsp oil", "200g flour"], 2)["ingredients"] == ["4tbsp oil", "400g flour"]
+
+
+def test_scaling_tiny_result_not_zero():
+    assert _scaled(["1 tsp salt"], 0.001)["ingredients"] == ["0.001 tsp salt"]
+    assert _scaled(["1 tsp salt"], 0.004)["ingredients"] == ["0.004 tsp salt"]
+
+
+def test_scaling_x_multiplier_line():
+    assert _scaled(["3 x 100 g chocolate"], 2)["ingredients"] == ["6 x 100 g chocolate"]
+
+
+def test_scaling_range_styles():
+    data = _scaled(["1/2-1 tsp salt", "1 - 2 cups milk", "2\u20133 eggs"], 2)
+    assert data["ingredients"] == ["1-2 tsp salt", "2 - 4 cups milk", "4\u20136 eggs"]
+
+
+def test_scaling_factor_bounds_and_field():
+    rid = _make(["1 g salt"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 1000})
+    assert r.status_code == 200
+    assert r.json()["ingredients"] == ["1000 g salt"]
+    assert r.json()["factor"] == 1000
+    assert client.get(f"/recipes/{rid}/scaled", params={"factor": 1000.01}).status_code == 422
+
+
+def test_scaling_large_values_decimal():
+    assert _scaled(["250 g flour"], 1.33)["ingredients"] == ["332.5 g flour"]
