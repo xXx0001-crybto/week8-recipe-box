@@ -102,6 +102,8 @@ def get_recipe(recipe_id: int):
 # "Juice of 2 lemons" has no leading quantity). The response's `notes` list flags lines
 # that need a human look, by index: status "unscaled" (no leading quantity) or "partial"
 # (leading quantity scaled but more digits remain, e.g. "1 cup (240 ml)", "3 x 100 g").
+# Follow-ups: descending ranges ("5 to 3") are scaled but not flagged, and "1 to 2-inch
+# piece" scales the second number although it is a size.
 # Known limitations: no pluralisation ("3 eggs" x 1/3 ->
 # "1 eggs"), no unit conversion, decimal commas ("1,5 kg") and scientific notation
 # ("1e3 g") are treated as unparseable and left unscaled.
@@ -152,6 +154,8 @@ def _fmt(x: float) -> str:
     with at most 2 places and no trailing zeros; a nonzero value that would round to 0
     keeps 2 significant digits.
     """
+    if x == 0:
+        return "0"  # zero stays zero; handled before the relative-error division below
     if x < 10:
         best = None
         for whole in (int(x), int(x) + 1):

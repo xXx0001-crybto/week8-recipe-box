@@ -176,3 +176,24 @@ def test_scaling_long_string_regression():
     assert _scaled([line], 2)["ingredients"] == ["2 " + "a" * 200_000]
     junk = "1" + " " * 200_000 + "-"
     assert _scaled([junk], 2)["notes"] is not None
+
+
+def test_scaling_zero_quantities():
+    data = _scaled(["0 cups flour", "0-1 cups milk", "1 to 0 cups oil", "0 to 2 eggs",
+                    "0.0 g salt", "0/5 cup sugar"], 2)
+    assert data["ingredients"] == ["0 cups flour", "0-2 cups milk", "2 to 0 cups oil",
+                                   "0 to 4 eggs", "0 g salt", "0 cup sugar"]
+    assert data["notes"] == []
+
+
+def test_scaling_zero_quantity_api_returns_200():
+    rid = _make(["0 cups flour"])
+    r = client.get(f"/recipes/{rid}/scaled", params={"factor": 2})
+    assert r.status_code == 200
+    assert r.json()["ingredients"] == ["0 cups flour"]
+
+
+def test_scaling_fractional_range_and_factor_one():
+    assert _scaled(["1/2 to 1 cup milk"], 2)["ingredients"] == ["1 to 2 cup milk"]
+    assert _scaled(["1/2 to 1 cup milk", "2 or 3 eggs", "1/2-1 tsp"], 1)["ingredients"] == [
+        "1/2 to 1 cup milk", "2 or 3 eggs", "1/2-1 tsp"]
