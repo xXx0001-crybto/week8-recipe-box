@@ -11,11 +11,12 @@ Test:
     pytest
 """
 import json
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -93,3 +94,50 @@ def get_recipe(recipe_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="unknown recipe")
     return _row_to_recipe(row)
+
+
+# A quantity is a mixed number ("1 1/2"), fraction ("1/2"), decimal ("1.5") or integer.
+_NUM = r"\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?|\.\d+"
+# Leading quantity, optionally a range ("2-3"), followed by whitespace, a letter or the end.
+_QTY_RE = re.compile(rf"^\s*({_NUM})(?:\s*[-\u2013]\s*({_NUM}))?(?=\s|[A-Za-z]|$)")
+
+
+def _parse_num(text: str) -> float | None:
+    try:
+        total = 0.0
+        for part in text.split():
+            if "/" in part:
+                n, d = part.split("/")
+                total += int(n) / int(d)
+            else:
+                total += float(part)
+        return total
+    except ZeroDivisionError:
+        return None
+
+
+def _fmt(x: float) -> str:
+    return f"{round(x, 2):.2f}".rstrip("0").rstrip(".")
+
+
+def scale_ingredient(text: str, factor: float) -> str:
+    """Scale the leading quantity of an ingredient; return it unchanged if there is none."""
+    m = _QTY_RE.match(text)
+    if not m:
+        return text
+    lo = _parse_num(m.group(1))
+    hi = _parse_num(m.group(2)) if m.group(2) else None
+    if lo is None or (m.group(2) and hi is None):
+        return text
+    out = _fmt(lo * factor)
+    if hi is not None:
+        out += "-" + _fmt(hi * factor)
+    return out + text[m.end():]
+
+
+@app.get("/recipes/{recipe_id}/scaled")
+def get_scaled_recipe(recipe_id: int, factor: float = Query(gt=0, le=1000)):
+    recipe = get_recipe(recipe_id)
+    recipe["ingredients"] = [scale_ingredient(i, factor) for i in recipe["ingredients"]]
+    recipe["factor"] = factor
+    return recipe
