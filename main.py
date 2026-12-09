@@ -80,10 +80,24 @@ def create_recipe(recipe: RecipeIn):
 
 
 @app.get("/recipes")
-def list_recipes():
+def list_recipes(tag: str | None = None):
+    """List recipes, optionally filtered by tag (``GET /recipes?tag=breakfast``).
+
+    Tag matching is case-insensitive and ignores surrounding whitespace, so
+    ``?tag= Breakfast `` matches a recipe tagged "breakfast". A missing or empty
+    (or whitespace-only) ``tag`` means no filter. An unknown tag returns ``[]``.
+    The filter runs in Python because tags are stored as a JSON list.
+    """
     with closing(get_db()) as conn:
         rows = conn.execute("SELECT * FROM recipes ORDER BY id").fetchall()
-    return [_row_to_recipe(r) for r in rows]
+    recipes = [_row_to_recipe(r) for r in rows]
+    wanted = tag.strip().casefold() if tag else ""
+    if not wanted:
+        return recipes
+    return [
+        rec for rec in recipes
+        if any(t.strip().casefold() == wanted for t in rec["tags"])
+    ]
 
 
 @app.get("/recipes/{recipe_id}")
