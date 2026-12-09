@@ -93,3 +93,54 @@ def get_recipe(recipe_id: int):
     if row is None:
         raise HTTPException(status_code=404, detail="unknown recipe")
     return _row_to_recipe(row)
+
+
+@app.get("/shopping-list")
+def shopping_list(ids: str = ""):
+    """Merge the ingredients of several recipes into one de-duplicated list.
+
+    Query: ``ids`` is a comma-separated list of recipe ids, e.g. ``?ids=1,2,3``.
+    Spaces and empty parts are ignored; a repeated id counts once.
+
+    Response: ``{"recipe_ids": [...], "items": [...]}``. ``recipe_ids`` are the
+    unique ids in the order given; ``items`` are the ingredients in first-seen
+    order (recipes in id order given, ingredients in stored order). Items are
+    de-duplicated case-insensitively ignoring surrounding whitespace; the first
+    spelling is kept, trimmed. Blank ingredients are skipped. Recipes with no
+    ingredients are fine.
+
+    Errors: 422 if ``ids`` is missing/empty or any part is not an integer;
+    404 naming every unknown id.
+    """
+    parts = [p.strip() for p in ids.split(",") if p.strip()]
+    if not parts:
+        raise HTTPException(status_code=422, detail="ids is required, e.g. ?ids=1,2,3")
+    bad = [p for p in parts if not p.lstrip("+-").isdigit() or not p.isascii()]
+    if bad:
+        raise HTTPException(
+            status_code=422,
+            detail=f"ids must be comma-separated integers; invalid: {', '.join(bad)}",
+        )
+    recipe_ids = list(dict.fromkeys(int(p) for p in parts))
+    with closing(get_db()) as conn:
+        found = {}
+        for rid in recipe_ids:
+            row = conn.execute("SELECT * FROM recipes WHERE id = ?", (rid,)).fetchone()
+            if row is not None:
+                found[rid] = _row_to_recipe(row)
+    missing = [rid for rid in recipe_ids if rid not in found]
+    if missing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"unknown recipe id(s): {', '.join(map(str, missing))}",
+        )
+    seen = set()
+    items = []
+    for rid in recipe_ids:
+        for ing in found[rid]["ingredients"]:
+            name = ing.strip()
+            key = name.lower()
+            if name and key not in seen:
+                seen.add(key)
+                items.append(name)
+    return {"recipe_ids": recipe_ids, "items": items}
