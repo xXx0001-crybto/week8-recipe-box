@@ -47,7 +47,8 @@ def test_scaling_unparseable_unchanged():
     items = ["salt to taste", "a pinch of pepper", "", "Juice of 2 lemons"]
     data = _scaled(items, 4)
     assert data["ingredients"] == items
-    assert data["unscaled"] == items
+    assert [n["index"] for n in data["notes"]] == [0, 1, 2, 3]
+    assert {n["status"] for n in data["notes"]} == {"unscaled"}
 
 
 def test_scaling_factor_one_identity():
@@ -55,7 +56,8 @@ def test_scaling_factor_one_identity():
              "\u00bd cup oil", "1\u00bd cups x", "2 - 3 eggs", "1,5 kg", "0.333 g"]
     data = _scaled(items, 1)
     assert data["ingredients"] == items
-    assert data["unscaled"] == ["salt", "1,5 kg"]
+    assert data["notes"] == [{"index": 1, "ingredient": "salt", "status": "unscaled"},
+                             {"index": 8, "ingredient": "1,5 kg", "status": "unscaled"}]
 
 
 def test_scaling_rounding():
@@ -100,14 +102,14 @@ def test_scaling_fraction_output():
 def test_scaling_unicode_fractions():
     data = _scaled(["\u00bd cup milk", "1\u00bd cups flour", "1 \u00be tsp salt", "\u2153 cup"], 2)
     assert data["ingredients"] == ["1 cup milk", "3 cups flour", "3 1/2 tsp salt", "2/3 cup"]
-    assert data["unscaled"] == []
+    assert data["notes"] == []
 
 
 def test_scaling_scientific_and_decimal_comma_unscaled():
     items = ["1e3 g salt", "1E-3 g salt", "1,5 kg potatoes"]
     data = _scaled(items, 2)
     assert data["ingredients"] == items
-    assert data["unscaled"] == items
+    assert len(data["notes"]) == 3
 
 
 def test_scaling_unit_attached():
@@ -139,3 +141,38 @@ def test_scaling_factor_bounds_and_field():
 
 def test_scaling_large_values_decimal():
     assert _scaled(["250 g flour"], 1.33)["ingredients"] == ["332.5 g flour"]
+
+
+def test_scaling_word_ranges():
+    data = _scaled(["2 to 3 cups flour", "1 or 2 eggs", "1/2 to 1 tsp salt"], 2)
+    assert data["ingredients"] == ["4 to 6 cups flour", "2 or 4 eggs", "1 to 2 tsp salt"]
+    assert data["notes"] == []
+
+
+def test_scaling_partial_notes():
+    data = _scaled(["1 cup (240 ml) milk", "3 x 100 g chocolate", "2 eggs"], 2)
+    assert data["ingredients"] == ["2 cup (240 ml) milk", "6 x 100 g chocolate", "4 eggs"]
+    assert data["notes"] == [
+        {"index": 0, "ingredient": "1 cup (240 ml) milk", "status": "partial"},
+        {"index": 1, "ingredient": "3 x 100 g chocolate", "status": "partial"},
+    ]
+
+
+def test_scaling_notes_duplicates_and_empty():
+    data = _scaled(["salt", "salt", "", "2 eggs", "Salt"], 2)
+    assert [(n["index"], n["ingredient"]) for n in data["notes"]] == [
+        (0, "salt"), (1, "salt"), (2, ""), (4, "Salt")]
+
+
+def test_scaling_relative_snapping():
+    assert _scaled(["1 cup"], 0.12)["ingredients"] == ["0.12 cup"]
+    assert _scaled(["1 cup"], 0.3)["ingredients"] == ["0.3 cup"]
+    assert _scaled(["1 cup"], 0.125)["ingredients"] == ["1/8 cup"]
+    assert _scaled(["1 cup"], 0.124)["ingredients"] == ["1/8 cup"]
+
+
+def test_scaling_long_string_regression():
+    line = "1 " + "a" * 200_000
+    assert _scaled([line], 2)["ingredients"] == ["2 " + "a" * 200_000]
+    junk = "1" + " " * 200_000 + "-"
+    assert _scaled([junk], 2)["notes"] is not None
